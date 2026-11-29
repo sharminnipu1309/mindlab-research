@@ -21,6 +21,7 @@ import HanoiAnalysis from './pages/admin/HanoiAnalysis';
 import CorsiAnalysis from './pages/admin/CorsiAnalysis';
 import StroopAnalysis from './pages/admin/StroopAnalysis';
 import TaskSwitchingAnalysis from './pages/admin/TaskSwitchingAnalysis';
+import QuestionnaireAnalysis from './pages/admin/QuestionnaireAnalysis';
 import GraphsInsights from './pages/admin/GraphsInsights';
 import DataExport from './pages/admin/DataExport';
 import Settings from './pages/admin/Settings';
@@ -357,6 +358,11 @@ export default function App() {
     case 'admin-task-switching-analysis':
       return requireAdmin(
         <TaskSwitchingAnalysis {...adminProps} />
+      ) as React.ReactElement;
+
+    case 'admin-questionnaire-analysis':
+      return requireAdmin(
+        <QuestionnaireAnalysis {...adminProps} />
       ) as React.ReactElement;
 
     case 'admin-graphs':

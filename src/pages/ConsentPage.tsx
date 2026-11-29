@@ -323,10 +323,10 @@ export default function ConsentPage({ navigate, onRegister }: Props) {
 
             <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <button
-                onClick={() => navigate('landing')}
+                onClick={() => navigate('research-info')}
                 className="btn-ghost justify-center text-xs sm:text-sm py-2.5 cursor-pointer"
               >
-                ← Back to home
+                ← Back to study information
               </button>
               <button
                 onClick={handleContinueToDetails}

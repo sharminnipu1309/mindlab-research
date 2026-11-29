@@ -5,12 +5,12 @@ import { Page } from '../types';
 import {
   LayoutDashboard, Users, FlaskConical, BarChart3, Activity,
   LineChart, Download, Settings, LogOut, Bell, ChevronRight,
-  Menu, X, Zap, Repeat
+  Menu, X, Zap, Repeat, ClipboardList
 } from 'lucide-react';
 
 type AdminPage = 'admin-dashboard' | 'admin-participants' | 'admin-experiments' |
   'admin-hanoi-analysis' | 'admin-corsi-analysis' | 'admin-stroop-analysis' | 'admin-task-switching-analysis' |
-  'admin-graphs' | 'admin-exports' | 'admin-settings';
+  'admin-questionnaire-analysis' | 'admin-graphs' | 'admin-exports' | 'admin-settings';
 
 interface AdminLayoutProps {
   currentPage: Page;
@@ -29,6 +29,7 @@ const navItems = [
   { id: 'admin-corsi-analysis' as AdminPage, label: 'Corsi Analysis', icon: Activity, group: 'analysis' },
   { id: 'admin-stroop-analysis' as AdminPage, label: 'Stroop Analysis', icon: Zap, group: 'analysis' },
   { id: 'admin-task-switching-analysis' as AdminPage, label: 'Task Switching', icon: Repeat, group: 'analysis' },
+  { id: 'admin-questionnaire-analysis' as AdminPage, label: 'Questionnaire', icon: ClipboardList, group: 'analysis' },
   { id: 'admin-graphs' as AdminPage, label: 'Graphs & Insights', icon: LineChart, group: 'analysis' },
   { id: 'admin-exports' as AdminPage, label: 'Data Exports', icon: Download, group: 'data' },
   { id: 'admin-settings' as AdminPage, label: 'Settings', icon: Settings, group: 'data' },

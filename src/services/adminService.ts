@@ -1205,3 +1205,140 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
     return [];
   }
 }
+
+export interface QuestionnaireAnalysisRecord {
+  id: string;
+  participantId: string;
+  sessionId: string | null;
+  participantCode: string;
+  participantName: string;
+  age: number | null;
+  gender: string | null;
+  adhdDiagnosis: string | null;
+  email: string | null;
+  isTest: boolean;
+  totalScore: number;
+  sectionAScore: number;
+  sectionBScore: number;
+  sectionCScore: number;
+  sectionDScore: number;
+  qAnswers: Record<number, number>;
+  submittedAt: string;
+}
+
+export interface QuestionnaireAnalysisStats {
+  totalSubmissions: number;
+  realSubmissions: number;
+  testSubmissions: number;
+  completedSubmissions: number;
+  avgTotalScore: number | null;
+  avgSectionA: number | null;
+  avgSectionB: number | null;
+  avgSectionC: number | null;
+  avgSectionD: number | null;
+}
+
+/**
+ * Fetches all questionnaire responses and calculates real vs test research statistics.
+ */
+export async function fetchQuestionnaireAnalysisData(): Promise<{
+  records: QuestionnaireAnalysisRecord[];
+  stats: QuestionnaireAnalysisStats;
+  isLive: boolean;
+}> {
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      const [{ data: qData, error: qErr }, { data: pData }] = await Promise.all([
+        supabase.from('questionnaire_responses').select('*').order('created_at', { ascending: false }),
+        supabase.from('participants').select('id, participant_code, name, age, gender, adhd_diagnosis, email')
+      ]);
+
+      if (!qErr && qData) {
+        const pMap = new Map<string, any>();
+        (pData || []).forEach(p => {
+          if (p.id) pMap.set(p.id, p);
+          if (p.participant_code) pMap.set(p.participant_code, p);
+        });
+
+        const records: QuestionnaireAnalysisRecord[] = qData.map(q => {
+          const p = pMap.get(q.participant_id) || pMap.get(q.participant_code) || {};
+          const code = q.participant_code || p.participant_code || 'Unknown';
+          const name = p.name || 'Unknown';
+          const isTest =
+            code === 'ML-2866' ||
+            code.toUpperCase().includes('TEST') ||
+            name.toLowerCase().includes('test') ||
+            name.toLowerCase() === 'nnnn' ||
+            name.toLowerCase() === 'j';
+
+          const answers: Record<number, number> = { ...(q.answers_json || {}) };
+          for (let i = 1; i <= 18; i++) {
+            if (answers[i] === undefined && q[`q${i}`] !== undefined && q[`q${i}`] !== null) {
+              answers[i] = q[`q${i}`];
+            }
+          }
+
+          return {
+            id: q.id,
+            participantId: q.participant_id,
+            sessionId: q.session_id,
+            participantCode: code,
+            participantName: name,
+            age: p.age !== undefined ? p.age : null,
+            gender: p.gender || null,
+            adhdDiagnosis: p.adhd_diagnosis || null,
+            email: p.email || null,
+            isTest,
+            totalScore: q.total_score,
+            sectionAScore: q.section_a_score,
+            sectionBScore: q.section_b_score,
+            sectionCScore: q.section_c_score,
+            sectionDScore: q.section_d_score,
+            qAnswers: answers,
+            submittedAt: q.created_at,
+          };
+        });
+
+        const realRecords = records.filter(r => !r.isTest);
+        const testRecords = records.filter(r => r.isTest);
+        const completed = records.filter(r => Object.keys(r.qAnswers).length === 18);
+
+        const avg = (arr: QuestionnaireAnalysisRecord[], fn: (r: QuestionnaireAnalysisRecord) => number) =>
+          arr.length > 0 ? Number((arr.reduce((acc, x) => acc + fn(x), 0) / arr.length).toFixed(1)) : null;
+
+        const stats: QuestionnaireAnalysisStats = {
+          totalSubmissions: records.length,
+          realSubmissions: realRecords.length,
+          testSubmissions: testRecords.length,
+          completedSubmissions: completed.length,
+          avgTotalScore: avg(realRecords, r => r.totalScore),
+          avgSectionA: avg(realRecords, r => r.sectionAScore),
+          avgSectionB: avg(realRecords, r => r.sectionBScore),
+          avgSectionC: avg(realRecords, r => r.sectionCScore),
+          avgSectionD: avg(realRecords, r => r.sectionDScore),
+        };
+
+        return { records, stats, isLive: true };
+      }
+    } catch (err) {
+      console.warn('Failed to fetch live questionnaire analysis data:', err);
+    }
+  }
+
+  // Fallback demo/empty state
+  return {
+    records: [],
+    stats: {
+      totalSubmissions: 0,
+      realSubmissions: 0,
+      testSubmissions: 0,
+      completedSubmissions: 0,
+      avgTotalScore: null,
+      avgSectionA: null,
+      avgSectionB: null,
+      avgSectionC: null,
+      avgSectionD: null,
+    },
+    isLive: false,
+  };
+}

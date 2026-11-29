@@ -16,6 +16,7 @@ export type Page =
   | 'admin-corsi-analysis'
   | 'admin-stroop-analysis'
   | 'admin-task-switching-analysis'
+  | 'admin-questionnaire-analysis'
   | 'admin-graphs'
   | 'admin-exports'
   | 'admin-settings';

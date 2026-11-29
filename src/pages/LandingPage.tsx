@@ -70,7 +70,7 @@ export default function LandingPage({ navigate, onResume }: Props) {
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <ThemeToggle />
             <button
-              onClick={() => navigate('consent')}
+              onClick={() => navigate('research-info')}
               className="px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl font-semibold text-xs sm:text-sm font-['Plus_Jakarta_Sans',sans-serif] bg-gradient-to-r from-[#4D91AD] to-[#63B8C6] hover:brightness-105 text-white flex items-center gap-1.5 sm:gap-2 shadow-sm hover:shadow-md transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>Begin session</span>
@@ -112,7 +112,7 @@ export default function LandingPage({ navigate, onResume }: Props) {
             {/* CTA Buttons */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 mb-8 sm:mb-10 w-full max-w-full">
               <button
-                onClick={() => navigate('consent')}
+                onClick={() => navigate('research-info')}
                 className="px-6 sm:px-8 py-3.5 sm:py-4 rounded-xl font-bold text-sm sm:text-base font-['Plus_Jakarta_Sans',sans-serif] bg-gradient-to-r from-[#4D91AD] to-[#63B8C6] hover:brightness-105 text-white flex items-center justify-center gap-2.5 shadow-md hover:shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
               >
                 Begin your session
@@ -154,7 +154,7 @@ export default function LandingPage({ navigate, onResume }: Props) {
 
           {/* Right Hero Column: Cognitive Network Visualization */}
           <div className="lg:col-span-6 flex justify-center animate-fade-in w-full max-w-full overflow-hidden">
-            <CognitiveNetworkHero onSelectTask={() => navigate('consent')} />
+            <CognitiveNetworkHero onSelectTask={() => navigate('research-info')} />
           </div>
         </div>
       </section>
@@ -351,7 +351,7 @@ export default function LandingPage({ navigate, onResume }: Props) {
             The full testing session takes approximately 25 minutes. Find a comfortable, quiet environment to begin your cognitive challenges.
           </p>
           <button
-            onClick={() => navigate('consent')}
+            onClick={() => navigate('research-info')}
             className="px-8 sm:px-10 py-3.5 sm:py-4 rounded-xl font-bold text-sm sm:text-base font-['Plus_Jakarta_Sans',sans-serif] bg-gradient-to-r from-[#4D91AD] to-[#63B8C6] hover:brightness-105 text-white inline-flex items-center justify-center gap-2.5 shadow-md hover:shadow-lg transition-all hover:scale-[1.03] active:scale-[0.98] w-full sm:w-auto cursor-pointer"
           >
             Start Research Session
