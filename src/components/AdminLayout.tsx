@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Logo from './Logo';
 import ThemeToggle from './ThemeToggle';
 import { Page } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
 import {
   LayoutDashboard, Users, FlaskConical, BarChart3, Activity,
   LineChart, Download, Settings, LogOut, Bell, ChevronRight,
@@ -170,7 +171,7 @@ export default function AdminLayout({ currentPage, navigate, onLogout, children,
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-[#263B46] dark:text-[#EAF4F8] truncate font-['Plus_Jakarta_Sans',sans-serif]">Researcher</div>
-                <div className="text-[11px] text-[#526E7B] dark:text-[#9BB5C4] truncate">admin@memtiva.io</div>
+                <div className="text-[11px] text-[#526E7B] dark:text-[#9BB5C4] truncate">admin@mindlab.io</div>
               </div>
               <button
                 onClick={onLogout}
@@ -228,8 +229,8 @@ export default function AdminLayout({ currentPage, navigate, onLogout, children,
           <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
             <ThemeToggle />
             <div className="text-[11px] sm:text-xs text-[#526E7B] dark:text-[#9BB5C4] bg-[#D5E8EF] dark:bg-[#203541] px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border border-[#C5DCE4] dark:border-[#2D4654] font-['Plus_Jakarta_Sans',sans-serif]">
-              <span className="text-[#4D91AD] dark:text-[#63B8C6] font-bold">●</span>{' '}
-              <span className="font-medium hidden xs:inline">Demo Data</span>
+              <span className={`${isSupabaseConfigured() ? 'text-emerald-500' : 'text-[#4D91AD] dark:text-[#63B8C6]'} font-bold`}>●</span>{' '}
+              <span className="font-medium hidden xs:inline">{isSupabaseConfigured() ? 'Live Database' : 'Demo Data'}</span>
             </div>
             <div className="relative">
               <button

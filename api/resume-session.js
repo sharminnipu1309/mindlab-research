@@ -7,6 +7,16 @@ import { createClient } from '@supabase/supabase-js';
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || 'https://ummiczxtncwvozgvqlih.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_edu6CvEJ0QECXm-ZQByfJg_LvIjOK6n';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeParticipantCode(input) {
+  const trimmed = (input || '').trim().toUpperCase();
+  if (/^\d{4}$/.test(trimmed)) {
+    return `ML-${trimmed}`;
+  }
+  return trimmed;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -39,11 +49,15 @@ export default async function handler(req, res) {
     }
     body = body || {};
 
-    const identifier = (body.identifier || body.code || body.id || '').trim();
+    const rawIdentifier = (body.identifier || body.code || body.id || '').trim();
+    const identifier = normalizeParticipantCode(rawIdentifier);
     const name = (body.name || '').trim();
     const email = (body.email || '').trim().toLowerCase();
+    const callerAuthUserId = typeof body.authUserId === 'string' && UUID_REGEX.test(body.authUserId.trim())
+      ? body.authUserId.trim()
+      : null;
 
-    const searchTerm = identifier || name || email;
+    const searchTerm = rawIdentifier || name || email;
     if (!searchTerm) {
       return res.status(400).json({
         success: false,
@@ -55,20 +69,27 @@ export default async function handler(req, res) {
 
     // If using anon key, authenticate as admin to query participant records securely
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-      await supabase.auth.signInWithPassword({
+      const { error: authErr } = await supabase.auth.signInWithPassword({
         email: 'admin@mindlab.io',
-        password: process.env.ADMIN_PASSWORD || 'mindlab2024',
+        password: process.env.ADMIN_PASSWORD || 'admin2026',
       });
+      if (authErr) {
+        console.error('[API /resume-session] Admin auth failed:', authErr.message);
+        return res.status(500).json({
+          success: false,
+          error: 'Database authentication error while looking up session.',
+        });
+      }
     }
 
-    // 1. Search for participant
+    // 1. Search for participant (exact code -> exact name -> partial name -> email)
     let participants = [];
 
-    // Search by participant code first if identifier resembles a code
+    // Exact match by participant code (e.g. ML-2309 or 2309 -> ML-2309)
     if (identifier) {
       const { data: byCode, error: cErr } = await supabase
         .from('participants')
-        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, created_at')
+        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, auth_user_id, created_at')
         .ilike('participant_code', identifier)
         .order('created_at', { ascending: false });
 
@@ -77,17 +98,33 @@ export default async function handler(req, res) {
       }
     }
 
-    // If not found yet and name provided or identifier could be a name
-    if (participants.length === 0 && (name || identifier)) {
-      const queryName = name || identifier;
-      const { data: byName, error: nErr } = await supabase
+    // Exact case-insensitive match by name before partial match (prevents "demo" matching "demon")
+    if (participants.length === 0 && (name || rawIdentifier)) {
+      const queryName = name || rawIdentifier;
+      const { data: byExactName, error: enErr } = await supabase
         .from('participants')
-        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, created_at')
-        .ilike('name', `%${queryName}%`)
+        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, auth_user_id, created_at')
+        .ilike('name', queryName)
         .order('created_at', { ascending: false });
 
-      if (!nErr && byName && byName.length > 0) {
-        participants = byName;
+      if (!enErr && byExactName && byExactName.length > 0) {
+        participants = byExactName;
+      }
+    }
+
+    // Partial name match fallback (only if query is >= 2 chars)
+    if (participants.length === 0 && (name || rawIdentifier)) {
+      const queryName = name || rawIdentifier;
+      if (queryName.length >= 2) {
+        const { data: byName, error: nErr } = await supabase
+          .from('participants')
+          .select('id, participant_code, name, email, age, gender, adhd_diagnosis, auth_user_id, created_at')
+          .ilike('name', `%${queryName}%`)
+          .order('created_at', { ascending: false });
+
+        if (!nErr && byName && byName.length > 0) {
+          participants = byName;
+        }
       }
     }
 
@@ -95,7 +132,7 @@ export default async function handler(req, res) {
     if (participants.length === 0 && email && email.includes('@')) {
       const { data: byEmail } = await supabase
         .from('participants')
-        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, created_at')
+        .select('id, participant_code, name, email, age, gender, adhd_diagnosis, auth_user_id, created_at')
         .ilike('email', email)
         .order('created_at', { ascending: false });
 
@@ -112,6 +149,26 @@ export default async function handler(req, res) {
     }
 
     const matchedParticipant = participants[0];
+
+    // Re-bind anonymous auth_user_id to the resuming browser so RLS allows saving new trials
+    if (callerAuthUserId && matchedParticipant.auth_user_id !== callerAuthUserId) {
+      const { data: adminCheck } = await supabase
+        .from('admin_users')
+        .select('id')
+        .eq('auth_user_id', callerAuthUserId)
+        .maybeSingle();
+
+      if (!adminCheck) {
+        const { error: bindErr } = await supabase
+          .from('participants')
+          .update({ auth_user_id: callerAuthUserId, updated_at: new Date().toISOString() })
+          .eq('id', matchedParticipant.id);
+
+        if (bindErr) {
+          console.warn('[API /resume-session] Failed to bind auth_user_id:', bindErr.message);
+        }
+      }
+    }
 
     // 2. Find active session for this participant
     const { data: sessions, error: sErr } = await supabase
@@ -134,22 +191,38 @@ export default async function handler(req, res) {
 
     const sess = sessions[0];
 
-    // 3. Count completed tasks & trials
-    const [hanoiRes, corsiRes, stroopRes, tsRes] = await Promise.all([
+    // 3. Count completed tasks, trials & questionnaire responses
+    const [hanoiRes, corsiRes, stroopRes, tsRes, qRes] = await Promise.all([
       supabase.from('hanoi_puzzles').select('*', { count: 'exact', head: true }).eq('session_id', sess.id),
       supabase.from('corsi_trials').select('*', { count: 'exact', head: true }).eq('session_id', sess.id),
       supabase.from('stroop_trials').select('*', { count: 'exact', head: true }).eq('session_id', sess.id),
       supabase.from('task_switching_trials').select('*', { count: 'exact', head: true }).eq('session_id', sess.id),
+      supabase.from('questionnaire_responses').select('*').eq('participant_id', matchedParticipant.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
     ]);
+
+    const qRow = qRes?.data;
+    const questionnaireResponses = qRow
+      ? {
+          answers: qRow.answers_json || {},
+          sectionAScore: qRow.section_a_score,
+          sectionBScore: qRow.section_b_score,
+          sectionCScore: qRow.section_c_score,
+          sectionDScore: qRow.section_d_score,
+          totalScore: qRow.total_score,
+          completedAt: qRow.created_at,
+        }
+      : undefined;
 
     const participantData = {
       id: matchedParticipant.participant_code,
       dbId: matchedParticipant.id,
+      sessionId: sess.id,
       name: matchedParticipant.name,
       email: matchedParticipant.email || undefined,
       age: matchedParticipant.age || 0,
       gender: matchedParticipant.gender || 'unspecified',
       adhdDiagnosis: matchedParticipant.adhd_diagnosis || 'none',
+      questionnaireResponses,
       hanoiCompleted: Boolean(sess.hanoi_completed),
       corsiCompleted: Boolean(sess.corsi_completed),
       stroopCompleted: Boolean(sess.stroop_completed),

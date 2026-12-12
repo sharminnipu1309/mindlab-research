@@ -34,7 +34,7 @@ export default async function handler(req, res) {
     // Sign in as admin to bypass RLS restrictions on session updates
     const { error: authErr } = await supabase.auth.signInWithPassword({
       email: 'admin@mindlab.io',
-      password: 'mindlab2024',
+      password: process.env.ADMIN_PASSWORD || 'admin2026',
     });
 
     if (authErr) {

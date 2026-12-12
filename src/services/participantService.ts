@@ -214,6 +214,20 @@ export async function registerParticipantSession(
         dbSessionId = sData.id;
       }
 
+      // Cache session context immediately once participant & session IDs are established
+      const immediateCtx: StoredSessionContext = {
+        participantId: dbParticipantId,
+        sessionId: dbSessionId,
+        participantCode: participant.id,
+        participantData: { ...participant, dbId: dbParticipantId, sessionId: dbSessionId },
+      };
+      try {
+        sessionStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(immediateCtx));
+        localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(immediateCtx));
+      } catch {
+        // Ignore storage quota errors
+      }
+
       // 3. Insert questionnaire responses if available
       if (participant.questionnaireResponses) {
         await persistQuestionnaireResponses(
@@ -1107,36 +1121,74 @@ export async function resumeParticipantSession(
     return { success: false, error: 'Please enter your Participant ID or Username.' };
   }
 
-  // 1. Check local session context on this device
+  const normalizedCode = normalizeParticipantCode(query);
+  const normCodeLower = normalizedCode.toLowerCase();
+  const qLower = query.toLowerCase();
+
+  // Ensure an anonymous participant auth session (never reuse an admin auth session for participant data)
+  let callerAuthUserId: string | null = null;
+  if (isSupabaseConfigured() && supabase) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user && session.user.is_anonymous) {
+        callerAuthUserId = session.user.id;
+      } else {
+        callerAuthUserId = await ensureAnonymousAuth(Boolean(session?.user));
+      }
+    } catch {
+      callerAuthUserId = await ensureAnonymousAuth(false);
+    }
+  }
+
+  // 1. Check local session context on this device using exact code or exact name match
   const localCtx = getStoredSessionContext();
   if (localCtx && localCtx.participantData) {
     const localP = localCtx.participantData;
     const localId = (localP.id || localCtx.participantCode || '').trim().toLowerCase();
     const localName = (localP.name || '').trim().toLowerCase();
-    const qLower = query.toLowerCase();
 
-    if (
-      localId === qLower ||
-      localName === qLower ||
-      localName.split(' ')[0] === qLower.split(' ')[0] ||
-      localName.includes(qLower) ||
-      qLower.includes(localName.split(' ')[0])
-    ) {
-      resetResumeRateLimit();
-      return {
-        success: true,
-        participant: localP,
-        sessionId: localCtx.sessionId,
-      };
+    if (localId === normCodeLower || localId === qLower || localName === qLower) {
+      let localOwnedInDb = !isSupabaseConfigured() || !supabase;
+      if (isSupabaseConfigured() && supabase && localCtx.sessionId) {
+        try {
+          const { data: sCheck } = await supabase
+            .from('sessions')
+            .select('id')
+            .eq('id', localCtx.sessionId)
+            .maybeSingle();
+          localOwnedInDb = Boolean(sCheck?.id);
+        } catch {
+          localOwnedInDb = false;
+        }
+      }
+
+      if (localOwnedInDb) {
+        resetResumeRateLimit();
+        const refreshed = await refreshParticipantSessionStatus(localP);
+        flushUnsavedTelemetryQueue();
+        return {
+          success: true,
+          participant: refreshed,
+          sessionId: localCtx.sessionId,
+        };
+      }
+      // If local session is no longer readable under current auth_user_id, fall through to API resume
+      // so ownership is cleanly transferred and new trials can be saved.
     }
   }
 
   // 2. Call serverless API endpoint /api/resume-session
+  let shouldTryDirectFallback = false;
   try {
     const apiRes = await fetch('/api/resume-session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identifier: query, name: query, code: query }),
+      body: JSON.stringify({
+        identifier: normalizedCode,
+        name: query,
+        code: normalizedCode,
+        authUserId: callerAuthUserId,
+      }),
     });
 
     const result = await apiRes.json().catch(() => ({}));
@@ -1154,31 +1206,41 @@ export async function resumeParticipantSession(
         localStorage.setItem(LOCAL_STORAGE_SESSION_KEY, JSON.stringify(ctx));
       } catch {}
 
+      flushUnsavedTelemetryQueue();
+
       return {
         success: true,
         participant: result.participant,
         sessionId: result.sessionId,
       };
-    } else if (result.error && apiRes.status !== 404 && apiRes.status !== 500) {
+    } else if (apiRes.status === 404 || apiRes.status >= 500) {
+      // Only use direct Supabase fallback on local dev (where /api/* isn't served) or server errors
+      shouldTryDirectFallback = apiRes.status >= 500 || !result?.error;
+      if (apiRes.status === 404 && result?.error) {
+        recordFailedResumeAttempt();
+        return { success: false, error: result.error };
+      }
+    } else if (result.error) {
       recordFailedResumeAttempt();
       return { success: false, error: result.error };
     }
   } catch (apiErr) {
     console.warn('[Resume] /api/resume-session error, trying direct Supabase lookup:', apiErr);
+    shouldTryDirectFallback = true;
   }
 
-  // 3. Fallback: Query Supabase directly
-  if (isSupabaseConfigured() && supabase) {
+  // 3. Fallback: Query Supabase directly (when serverless route is unavailable, e.g. Vite local dev)
+  if (shouldTryDirectFallback && isSupabaseConfigured() && supabase) {
     try {
       await ensureAnonymousAuth(false);
       let pQuery = supabase
         .from('participants')
         .select('id, participant_code, name, email, age, gender, adhd_diagnosis, created_at');
 
-      if (/^ML-\d+/i.test(query) || /^P-\d+/i.test(query)) {
-        pQuery = pQuery.ilike('participant_code', query);
+      if (/^ML-\d+/i.test(normalizedCode) || /^P-\d+/i.test(normalizedCode)) {
+        pQuery = pQuery.ilike('participant_code', normalizedCode);
       } else {
-        pQuery = pQuery.or(`participant_code.ilike.${query},name.ilike.%${query}%`);
+        pQuery = pQuery.or(`participant_code.ilike.${normalizedCode},name.ilike.${query}`);
       }
 
       const { data: matchedParticipants, error: pErr } = await pQuery
@@ -1308,6 +1370,17 @@ export async function refreshParticipantSessionStatus(
       rooms3And4UnlockAt: sRow.rooms_3_4_unlock_at || currentParticipant.rooms3And4UnlockAt || null,
       rooms3And4Unlocked: isUnlocked || currentParticipant.rooms3And4Unlocked,
     };
+
+    // Ensure session_status is finalized if all 4 tasks are completed
+    if (
+      updated.hanoiCompleted &&
+      updated.corsiCompleted &&
+      updated.stroopCompleted &&
+      updated.taskSwitchingCompleted &&
+      sRow.session_status !== 'completed'
+    ) {
+      finalizeStudySession(sessionId);
+    }
 
     // Update local cache as well
     const stored = getStoredSessionContext();

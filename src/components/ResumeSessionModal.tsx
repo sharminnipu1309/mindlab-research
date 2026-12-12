@@ -65,11 +65,26 @@ export default function ResumeSessionModal({ isOpen, onClose, onResume }: Props)
     }
   };
 
-  const handleResumeLocal = () => {
+  const handleResumeLocal = async () => {
     const stored = getStoredSessionContext();
     if (stored && stored.participantData && stored.sessionId) {
-      onResume(stored.participantData, stored.sessionId);
-      onClose();
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await resumeParticipantSession(stored.participantCode || stored.participantData.id);
+        if (res.success && res.participant && res.sessionId) {
+          onResume(res.participant, res.sessionId);
+          onClose();
+        } else {
+          onResume(stored.participantData, stored.sessionId);
+          onClose();
+        }
+      } catch {
+        onResume(stored.participantData, stored.sessionId);
+        onClose();
+      } finally {
+        setLoading(false);
+      }
     }
   };
 

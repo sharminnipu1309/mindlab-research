@@ -10,7 +10,7 @@ interface Props {
 }
 
 export default function AdminLogin({ navigate, onLogin }: Props) {
-  const [email, setEmail] = useState('admin@memtiva.io');
+  const [email, setEmail] = useState('admin@mindlab.io');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState('');
@@ -132,7 +132,7 @@ export default function AdminLogin({ navigate, onLogin }: Props) {
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 className="ml-input"
-                placeholder="admin@memtiva.io"
+                placeholder="admin@mindlab.io"
               />
             </div>
 

@@ -39,6 +39,7 @@ import {
   initializeParticipantConfigs,
 } from './services/participantService';
 import { signOutAdmin, checkAdminSession } from './services/adminService';
+import { supabase } from './lib/supabase';
 import { useEffect, useRef } from 'react';
 
 const VALID_PAGES: Page[] = [
@@ -59,6 +60,7 @@ const VALID_PAGES: Page[] = [
   'admin-corsi-analysis',
   'admin-stroop-analysis',
   'admin-task-switching-analysis',
+  'admin-questionnaire-analysis',
   'admin-graphs',
   'admin-exports',
   'admin-settings',
@@ -85,6 +87,7 @@ export default function App() {
     return getStoredSessionContext()?.participantData || null;
   });
   const [isAdminAuth, setIsAdminAuth] = useState(false);
+  const [adminAuthChecked, setAdminAuthChecked] = useState(false);
   const activeSessionIdRef = useRef<string | null>(getStoredSessionContext()?.sessionId || null);
 
   // Sync hash changes for browser back/forward and mobile tab reloads
@@ -125,9 +128,22 @@ export default function App() {
       activeSessionIdRef.current = stored.sessionId;
     }
     checkAdminSession().then(isAuth => {
-      if (isAuth) setIsAdminAuth(true);
+      setIsAdminAuth(isAuth);
+      setAdminAuthChecked(true);
     });
     flushUnsavedTelemetryQueue();
+
+    if (supabase) {
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!session?.user || session.user.is_anonymous) {
+          setIsAdminAuth(false);
+          if (typeof window !== 'undefined') {
+            sessionStorage.removeItem('memtiva_admin_auth');
+          }
+        }
+      });
+      return () => subscription.unsubscribe();
+    }
   }, []);
 
   const navigate = (p: Page) => {
@@ -146,6 +162,7 @@ export default function App() {
   };
 
   const handleRegister = (p: ParticipantSession) => {
+    activeSessionIdRef.current = null;
     setParticipant(p);
     registerParticipantSession(p).then(res => {
       if (res?.sessionId) {
@@ -249,6 +266,13 @@ export default function App() {
 
   // Guard: admin pages need auth
   const requireAdmin = (el: React.ReactNode) => {
+    if (!adminAuthChecked) {
+      return (
+        <div className="min-h-screen bg-[#EAF4F8] dark:bg-[#111C23] flex items-center justify-center">
+          <div className="w-8 h-8 border-4 border-[#4D91AD] border-t-transparent rounded-full animate-spin" />
+        </div>
+      );
+    }
     if (!isAdminAuth) { navigate('admin-login'); return null; }
     return el;
   };

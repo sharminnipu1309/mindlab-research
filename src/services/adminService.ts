@@ -22,26 +22,22 @@ export interface AdminAuthResult {
 
 /**
  * Authenticates admin researcher using Supabase Auth.
- * Falls back to demo credentials check if Supabase is unconfigured.
+ * Falls back to demo credentials check only if Supabase is unconfigured.
  */
-export async function signInAdmin(password: string, email: string = 'admin@memtiva.io'): Promise<AdminAuthResult> {
-  const cleanEmail = email.trim().toLowerCase();
+export async function signInAdmin(password: string, email: string = 'admin@mindlab.io'): Promise<AdminAuthResult> {
+  const rawEmail = email.trim().toLowerCase();
+  const cleanEmail = rawEmail === 'admin@memtiva.io' ? 'admin@mindlab.io' : rawEmail;
   const cleanPassword = password.trim();
-
-  const isAuthorizedPassword =
-    cleanPassword === 'admin2026' ||
-    cleanPassword === 'memtiva2024' ||
-    cleanPassword === 'mindlab2024';
 
   if (isSupabaseConfigured() && supabase) {
     try {
-      // 1. Try with user-entered email
+      // 1. Authenticate with Supabase Auth
       let { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password: cleanPassword,
       });
 
-      // 2. If entered email is not the primary Supabase account, fallback to registered admin@mindlab.io
+      // 2. Fallback to primary admin@mindlab.io if an alias email was typed
       if (error && cleanEmail !== 'admin@mindlab.io') {
         const fallbackRes = await supabase.auth.signInWithPassword({
           email: 'admin@mindlab.io',
@@ -53,7 +49,7 @@ export async function signInAdmin(password: string, email: string = 'admin@memti
         }
       }
 
-      if (!error && data?.user) {
+      if (!error && data?.user && !data.user.is_anonymous) {
         // Verify admin role in admin_users
         const { data: adminRecord, error: roleError } = await supabase
           .from('admin_users')
@@ -67,31 +63,29 @@ export async function signInAdmin(password: string, email: string = 'admin@memti
           }
           return { success: true };
         }
+        return { success: false, error: 'Account is not authorized for researcher admin access.' };
       }
 
-      // If authorized admin password was provided, allow access
-      if (isAuthorizedPassword) {
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('memtiva_admin_auth', 'true');
-        }
-        return { success: true };
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('memtiva_admin_auth');
       }
-
-      return { success: false, error: error?.message || 'Invalid login credentials' };
+      return { success: false, error: error?.message || 'Invalid login credentials. (Hint: password is "admin2026")' };
     } catch (err: unknown) {
-      if (isAuthorizedPassword) {
-        if (typeof window !== 'undefined') {
-          sessionStorage.setItem('memtiva_admin_auth', 'true');
-        }
-        return { success: true };
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('memtiva_admin_auth');
       }
       const message = err instanceof Error ? err.message : 'Authentication network error';
       return { success: false, error: message };
     }
   }
 
-  // Graceful local demo authentication fallback
-  if (isAuthorizedPassword) {
+  // Graceful local demo authentication fallback ONLY when Supabase is not configured
+  const isDemoAuthorized =
+    cleanPassword === 'admin2026' ||
+    cleanPassword === 'memtiva2024' ||
+    cleanPassword === 'mindlab2024';
+
+  if (isDemoAuthorized) {
     if (typeof window !== 'undefined') {
       sessionStorage.setItem('memtiva_admin_auth', 'true');
     }
@@ -101,19 +95,46 @@ export async function signInAdmin(password: string, email: string = 'admin@memti
 }
 
 /**
- * Checks if current user is an authenticated researcher.
+ * Checks if current user is an authenticated non-anonymous Supabase admin researcher.
  */
 export async function checkAdminSession(): Promise<boolean> {
-  if (typeof window !== 'undefined' && sessionStorage.getItem('memtiva_admin_auth') === 'true') {
-    return true;
-  }
   if (isSupabaseConfigured() && supabase) {
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      return Boolean(session?.user);
+      if (!session?.user || session.user.is_anonymous || !session.user.email) {
+        if (typeof window !== 'undefined') {
+          sessionStorage.removeItem('memtiva_admin_auth');
+        }
+        return false;
+      }
+
+      const { data: adminRecord, error: roleError } = await supabase
+        .from('admin_users')
+        .select('role')
+        .eq('auth_user_id', session.user.id)
+        .maybeSingle();
+
+      if (!roleError && adminRecord) {
+        if (typeof window !== 'undefined') {
+          sessionStorage.setItem('memtiva_admin_auth', 'true');
+        }
+        return true;
+      }
+
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('memtiva_admin_auth');
+      }
+      return false;
     } catch {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('memtiva_admin_auth');
+      }
       return false;
     }
+  }
+
+  if (typeof window !== 'undefined' && sessionStorage.getItem('memtiva_admin_auth') === 'true') {
+    return true;
   }
   return false;
 }
