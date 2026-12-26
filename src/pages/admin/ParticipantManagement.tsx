@@ -5,7 +5,7 @@ import { demoParticipants } from '../../data/demo';
 import { fetchParticipantsList } from '../../services/adminService';
 import {
   Search, Filter, ChevronRight, X, CheckCircle,
-  Layers, Grid3X3, Zap, Repeat, Mail, Calendar, User, Inbox
+  Layers, Grid3X3, Zap, Repeat, Mail, Calendar, User, Inbox, Users, Brain
 } from 'lucide-react';
 
 interface Props {
@@ -22,10 +22,22 @@ const statusColor: Record<string, string> = {
   'Not Started': 'bg-[#F8F8FC] text-[#73758C] border border-[#E9E8F2]',
 };
 
+function getAdhdBadgeInfo(raw?: string) {
+  const norm = (raw || '').toLowerCase();
+  if (norm === 'yes') {
+    return { label: 'Yes', fullLabel: 'Yes (Clinically Diagnosed)', cls: 'bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A]' };
+  }
+  if (norm === 'no') {
+    return { label: 'No', fullLabel: 'No', cls: 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]' };
+  }
+  return { label: 'Unspecified', fullLabel: 'Prefer not to say / Unspecified', cls: 'bg-[#F8F8FC] text-[#73758C] border border-[#E9E8F2]' };
+}
+
 export default function ParticipantManagement({ navigate, onLogout, currentPage }: Props) {
   const [participants, setParticipants] = useState<typeof demoParticipants>(demoParticipants);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [adhdFilter, setAdhdFilter] = useState<'All' | 'yes' | 'no'>('All');
   const [selectedParticipant, setSelectedParticipant] = useState<typeof demoParticipants[0] | null>(null);
   const [page, setPage] = useState(1);
   const PER_PAGE = 8;
@@ -38,11 +50,19 @@ export default function ParticipantManagement({ navigate, onLogout, currentPage 
     });
   }, []);
 
+  const totalCount = participants.length;
+  const adhdYesCount = participants.filter((p: any) => (p.adhdDiagnosis || '').toLowerCase() === 'yes').length;
+  const adhdNoCount = participants.filter((p: any) => (p.adhdDiagnosis || '').toLowerCase() === 'no').length;
+  const adhdYesPct = totalCount > 0 ? Math.round((adhdYesCount / totalCount) * 100) : 0;
+  const adhdNoPct = totalCount > 0 ? Math.round((adhdNoCount / totalCount) * 100) : 0;
+
   const filtered = participants.filter(p => {
     const matchSearch = p.name.toLowerCase().includes(search.toLowerCase()) ||
       p.id.toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === 'All' || p.status === statusFilter;
-    return matchSearch && matchStatus;
+    const pAdhd = ((p as any).adhdDiagnosis || '').toLowerCase();
+    const matchAdhd = adhdFilter === 'All' || pAdhd === adhdFilter;
+    return matchSearch && matchStatus && matchAdhd;
   });
 
   const totalPages = Math.ceil(filtered.length / PER_PAGE);
@@ -56,38 +76,124 @@ export default function ParticipantManagement({ navigate, onLogout, currentPage 
       pageTitle="Participant Management"
       breadcrumb="Participants"
     >
+      {/* ADHD Cohort Breakdown Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-5">
+        <button
+          type="button"
+          onClick={() => { setAdhdFilter('All'); setPage(1); }}
+          className={`text-left bg-white rounded-2xl border p-4 transition-all cursor-pointer ${
+            adhdFilter === 'All' ? 'border-[#6567C9] ring-2 ring-[#6567C9]/15' : 'border-[#E9E8F2] hover:border-[#C5C1F1]'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-xs font-semibold text-[#73758C] uppercase tracking-wider font-['Plus_Jakarta_Sans',sans-serif]">
+              Total Registered
+            </span>
+            <Users size={16} className="text-[#6567C9]" />
+          </div>
+          <div className="text-2xl font-bold text-[#252640] font-['JetBrains_Mono',monospace]">{totalCount}</div>
+          <div className="text-[11px] text-[#73758C] mt-0.5">All research participants</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setAdhdFilter(adhdFilter === 'yes' ? 'All' : 'yes'); setPage(1); }}
+          className={`text-left bg-white rounded-2xl border p-4 transition-all cursor-pointer ${
+            adhdFilter === 'yes' ? 'border-[#D97706] ring-2 ring-[#D97706]/15' : 'border-[#E9E8F2] hover:border-[#FDE68A]'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-xs font-semibold text-[#73758C] uppercase tracking-wider font-['Plus_Jakarta_Sans',sans-serif]">
+              ADHD Diagnosed (Yes)
+            </span>
+            <Brain size={16} className="text-[#D97706]" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[#B45309] font-['JetBrains_Mono',monospace]">{adhdYesCount}</span>
+            <span className="text-xs font-semibold text-[#D97706]">({adhdYesPct}%)</span>
+          </div>
+          <div className="text-[11px] text-[#73758C] mt-0.5">Click to filter ADHD = Yes</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setAdhdFilter(adhdFilter === 'no' ? 'All' : 'no'); setPage(1); }}
+          className={`text-left bg-white rounded-2xl border p-4 transition-all cursor-pointer ${
+            adhdFilter === 'no' ? 'border-[#4D91AD] ring-2 ring-[#4D91AD]/15' : 'border-[#E9E8F2] hover:border-[#CBD5E1]'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-xs font-semibold text-[#73758C] uppercase tracking-wider font-['Plus_Jakarta_Sans',sans-serif]">
+              No ADHD Diagnosis (No)
+            </span>
+            <Brain size={16} className="text-[#475569]" />
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-[#252640] font-['JetBrains_Mono',monospace]">{adhdNoCount}</span>
+            <span className="text-xs font-semibold text-[#475569]">({adhdNoPct}%)</span>
+          </div>
+          <div className="text-[11px] text-[#73758C] mt-0.5">Click to filter ADHD = No</div>
+        </button>
+      </div>
+
       {/* Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 mb-6">
-        <div className="relative flex-1 max-w-full sm:max-w-xs">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9597AB]" />
-          <input
-            type="text"
-            value={search}
-            onChange={e => { setSearch(e.target.value); setPage(1); }}
-            placeholder="Search by name or ID..."
-            className="ml-input pl-10 text-sm py-2 w-full"
-          />
+      <div className="flex flex-col gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+          <div className="relative flex-1 max-w-full sm:max-w-xs">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9597AB]" />
+            <input
+              type="text"
+              value={search}
+              onChange={e => { setSearch(e.target.value); setPage(1); }}
+              placeholder="Search by name or ID..."
+              className="ml-input pl-10 text-sm py-2 w-full"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <Filter size={14} className="text-[#73758C] flex-shrink-0 mr-1" />
+            {['All', 'Completed', 'In Progress', 'Practice Only', 'Incomplete', 'Not Started'].map(s => (
+              <button
+                key={s}
+                onClick={() => { setStatusFilter(s); setPage(1); }}
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold font-['Plus_Jakarta_Sans',sans-serif] transition-all cursor-pointer ${
+                  statusFilter === s
+                    ? 'bg-[#6567C9] text-white'
+                    : 'bg-white border border-[#E9E8F2] text-[#73758C] hover:bg-[#F8F8FC]'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-xs text-[#9597AB] sm:ml-auto">
+            {filtered.length} participant{filtered.length !== 1 ? 's' : ''}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-          <Filter size={14} className="text-[#73758C] flex-shrink-0 mr-1" />
-          {['All', 'Completed', 'In Progress', 'Practice Only', 'Incomplete', 'Not Started'].map(s => (
+        {/* ADHD Filter Bar */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold text-[#73758C] flex items-center gap-1.5">
+            <Brain size={13} /> ADHD Diagnosis:
+          </span>
+          {([
+            { key: 'All', label: `All (${totalCount})` },
+            { key: 'yes', label: `Yes (${adhdYesCount})` },
+            { key: 'no', label: `No (${adhdNoCount})` },
+          ] as const).map(opt => (
             <button
-              key={s}
-              onClick={() => { setStatusFilter(s); setPage(1); }}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold font-['Plus_Jakarta_Sans',sans-serif] transition-all ${
-                statusFilter === s
-                  ? 'bg-[#6567C9] text-white'
+              key={opt.key}
+              onClick={() => { setAdhdFilter(opt.key); setPage(1); }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold font-['Plus_Jakarta_Sans',sans-serif] transition-all cursor-pointer ${
+                adhdFilter === opt.key
+                  ? 'bg-[#252640] text-white'
                   : 'bg-white border border-[#E9E8F2] text-[#73758C] hover:bg-[#F8F8FC]'
               }`}
             >
-              {s}
+              {opt.label}
             </button>
           ))}
-        </div>
-
-        <div className="text-xs text-[#9597AB] sm:ml-auto">
-          {filtered.length} participant{filtered.length !== 1 ? 's' : ''}
         </div>
       </div>
 
@@ -101,6 +207,7 @@ export default function ParticipantManagement({ navigate, onLogout, currentPage 
               <th>Name</th>
               <th>Age</th>
               <th>Gender</th>
+              <th>ADHD</th>
               <th>Registered</th>
               <th>Status</th>
               <th>Activities</th>
@@ -132,6 +239,16 @@ export default function ParticipantManagement({ navigate, onLogout, currentPage 
                   <td className="font-medium">{p.name}</td>
                   <td className="text-[#73758C]">{p.age}</td>
                   <td className="text-[#73758C]">{p.gender}</td>
+                  <td>
+                    {(() => {
+                      const adhd = getAdhdBadgeInfo((p as any).adhdDiagnosis);
+                      return (
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${adhd.cls}`}>
+                          {adhd.label}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <td className="text-[#73758C] text-xs">{p.registered}</td>
                   <td>
                     <span className={`badge text-[11px] ${statusColor[p.status]}`}>{p.status}</span>
@@ -246,6 +363,7 @@ export default function ParticipantManagement({ navigate, onLogout, currentPage 
                   {[
                     { icon: User, label: 'Age', value: selectedParticipant.age },
                     { icon: User, label: 'Gender', value: selectedParticipant.gender },
+                    { icon: Brain, label: 'ADHD', value: getAdhdBadgeInfo((selectedParticipant as any).adhdDiagnosis).fullLabel },
                     { icon: Calendar, label: 'Registered', value: selectedParticipant.registered },
                     ...(selectedParticipant.email ? [{ icon: Mail, label: 'Email', value: selectedParticipant.email }] : []),
                   ].map(({ icon: Icon, label, value }) => (

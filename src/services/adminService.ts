@@ -328,6 +328,7 @@ export async function fetchParticipantsList() {
             name: p.name,
             age: p.age,
             gender: p.gender,
+            adhdDiagnosis: p.adhd_diagnosis || 'prefer_not_to_say',
             email: p.email || undefined,
             registered: new Date(p.created_at).toISOString().split('T')[0],
             createdAt: p.created_at,

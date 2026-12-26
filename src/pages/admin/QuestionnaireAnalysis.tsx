@@ -632,7 +632,18 @@ export default function QuestionnaireAnalysis({ navigate, onLogout, currentPage 
                           {r.participantName}
                         </p>
                         <p className="text-[10px] text-[#526E7B] dark:text-[#9BB5C4]">
-                          {r.age ? `${r.age} yrs` : 'Age N/A'}, {r.gender || 'N/A'}
+                          {r.age ? `${r.age} yrs` : 'Age N/A'}, {r.gender || 'N/A'} · ADHD:{' '}
+                          <span className={`font-semibold ${
+                            (r.adhdDiagnosis || '').toLowerCase() === 'yes'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : ''
+                          }`}>
+                            {(r.adhdDiagnosis || '').toLowerCase() === 'yes'
+                              ? 'Yes'
+                              : (r.adhdDiagnosis || '').toLowerCase() === 'no'
+                              ? 'No'
+                              : 'N/A'}
+                          </span>
                         </p>
                       </td>
 

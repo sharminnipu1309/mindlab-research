@@ -51,6 +51,8 @@ export default function AdminDashboard({ navigate, onLogout, currentPage }: Prop
   }, []);
 
   const totalParticipants = participants.length;
+  const adhdYesCount = participants.filter((p: any) => (p.adhdDiagnosis || '').toLowerCase() === 'yes').length;
+  const adhdNoCount = participants.filter((p: any) => (p.adhdDiagnosis || '').toLowerCase() === 'no').length;
   const completedSessions = participants.filter(p => p.status === 'Completed').length;
   const inProgress = participants.filter(p => p.status === 'In Progress').length;
   const practiceOnly = participants.filter(p => p.status === 'Practice Only').length;
@@ -107,7 +109,7 @@ export default function AdminDashboard({ navigate, onLogout, currentPage }: Prop
     >
       {/* Summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 mb-5 sm:mb-7">
-        <StatCard icon={Users} label="Total Participants" value={totalParticipants} sub="Registered cohort" />
+        <StatCard icon={Users} label="Total Participants" value={totalParticipants} sub={`ADHD: ${adhdYesCount} Yes · ${adhdNoCount} No`} />
         <StatCard icon={CheckCircle} label="Completed Sessions" value={completedSessions} sub={`${completionRate}% protocol completion`} />
         <StatCard icon={FlaskConical} label="Active Experiments" value={1} sub="Main Cognitive Battery" />
         <StatCard icon={Activity} label="Available Activities" value={4} sub="Tower of Hanoi · Corsi · Stroop · Task Switching" />
@@ -214,6 +216,7 @@ export default function AdminDashboard({ navigate, onLogout, currentPage }: Prop
               <th>Name</th>
               <th>Age</th>
               <th>Gender</th>
+              <th>ADHD</th>
               <th>Registered</th>
               <th>Status</th>
               <th>Activities</th>
@@ -223,6 +226,7 @@ export default function AdminDashboard({ navigate, onLogout, currentPage }: Prop
           <tbody>
             {recent.map(p => {
               const count = (p.hanoiDone ? 1 : 0) + (p.corsiDone ? 1 : 0) + (p.stroopDone ? 1 : 0) + (p.taskSwitchingDone ? 1 : 0);
+              const adhdNorm = ((p as any).adhdDiagnosis || '').toLowerCase();
               return (
                 <tr
                   key={p.id}
@@ -235,6 +239,17 @@ export default function AdminDashboard({ navigate, onLogout, currentPage }: Prop
                   <td className="font-medium text-[#263B46] dark:text-[#EAF4F8]">{p.name}</td>
                   <td className="text-[#526E7B] dark:text-[#9BB5C4]">{p.age}</td>
                   <td className="text-[#526E7B] dark:text-[#9BB5C4]">{p.gender}</td>
+                  <td>
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                      adhdNorm === 'yes'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                        : adhdNorm === 'no'
+                        ? 'bg-[#D5E8EF] dark:bg-[#192831] text-[#526E7B] dark:text-[#9BB5C4] border border-[#C5DCE4] dark:border-[#2D4654]'
+                        : 'bg-gray-100 text-gray-500'
+                    }`}>
+                      {adhdNorm === 'yes' ? 'Yes' : adhdNorm === 'no' ? 'No' : 'N/A'}
+                    </span>
+                  </td>
                   <td className="text-[#526E7B] dark:text-[#9BB5C4] text-xs">{p.registered}</td>
                   <td>
                     <span className={`badge text-[11px] ${statusColor[p.status]}`}>{p.status}</span>
