@@ -403,6 +403,7 @@ export async function persistHanoiResults(
       console.error('[Supabase] Error updating session hanoi_completed status:', sessionError.message, sessionError);
     } else {
       console.log(`[Supabase] Session ${activeSessionId} marked Hanoi completed.`);
+      await checkAndFinalizeIfAllTasksCompleted(activeSessionId);
     }
   } catch (err) {
     console.error('Error persisting Hanoi telemetry:', err);
@@ -510,6 +511,7 @@ export async function persistCorsiResults(
       console.error('[Supabase] Error updating session corsi_completed status:', sessionError.message, sessionError);
     } else {
       console.log(`[Supabase] Session ${activeSessionId} marked Corsi completed.`);
+      await checkAndFinalizeIfAllTasksCompleted(activeSessionId);
     }
   } catch (err) {
     console.error('[Supabase] Error persisting Corsi telemetry:', err);
@@ -622,6 +624,7 @@ export async function persistStroopResults(
       console.error('[Supabase] Error updating session stroop_completed status:', sessionError.message, sessionError);
     } else {
       console.log(`[Supabase] Session ${activeSessionId} marked Stroop completed.`);
+      await checkAndFinalizeIfAllTasksCompleted(activeSessionId);
     }
   } catch (err) {
     console.error('[Supabase] Error persisting Stroop telemetry:', err);
@@ -786,9 +789,45 @@ export async function persistTaskSwitchingResults(
       console.error('[Supabase] Error updating session task_switching_completed status:', sessionError.message, sessionError);
     } else {
       console.log(`[Supabase] Session ${activeSessionId} marked Task Switching completed (Shift Cost: ${result.shiftCostMs ?? 'N/A'}ms).`);
+      await checkAndFinalizeIfAllTasksCompleted(activeSessionId);
     }
   } catch (err) {
     console.error('[Supabase] Error persisting Task Switching telemetry:', err);
+  }
+}
+
+/**
+ * Checks if all 4 tasks on a session are marked completed in Supabase,
+ * and finalizes session_status = 'completed' automatically regardless of task order.
+ */
+async function checkAndFinalizeIfAllTasksCompleted(sessionId: string): Promise<void> {
+  if (!isSupabaseConfigured() || !supabase || !sessionId) return;
+  try {
+    const { data: sRow } = await supabase
+      .from('sessions')
+      .select('session_status, hanoi_completed, corsi_completed, stroop_completed, task_switching_completed')
+      .eq('id', sessionId)
+      .maybeSingle();
+
+    if (
+      sRow &&
+      sRow.hanoi_completed &&
+      sRow.corsi_completed &&
+      sRow.stroop_completed &&
+      sRow.task_switching_completed &&
+      sRow.session_status !== 'completed'
+    ) {
+      const dataConfig = getDataMeasurementsConfig();
+      await supabase
+        .from('sessions')
+        .update({
+          session_status: 'completed',
+          completed_at: dataConfig.recordSessionTimestamps ? new Date().toISOString() : null,
+        })
+        .eq('id', sessionId);
+    }
+  } catch (err) {
+    console.warn('[Supabase] Auto-finalize check failed:', err);
   }
 }
 

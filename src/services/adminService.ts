@@ -155,6 +155,45 @@ export async function signOutAdmin(): Promise<void> {
   }
 }
 
+const SUPABASE_PAGE_SIZE = 1000;
+
+/**
+ * Fetches all rows from a Supabase table or view by paginating past PostgREST's 1,000-row limit.
+ */
+async function fetchAllRows<T = any>(
+  table: string,
+  selectColumns: string,
+  options?: {
+    orderBy?: string;
+    ascending?: boolean;
+    tieBreakerOrder?: string;
+  }
+): Promise<{ data: T[]; error: any }> {
+  if (!supabase) return { data: [], error: null };
+  const rows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    let q = supabase.from(table).select(selectColumns);
+    if (options?.orderBy) {
+      q = q.order(options.orderBy, { ascending: options.ascending ?? true });
+    }
+    if (options?.tieBreakerOrder && options.tieBreakerOrder !== options?.orderBy) {
+      q = q.order(options.tieBreakerOrder, { ascending: true });
+    }
+    const { data, error } = await q.range(from, from + SUPABASE_PAGE_SIZE - 1);
+    if (error) {
+      return { data: rows, error };
+    }
+    if (!data || data.length === 0) break;
+    rows.push(...(data as T[]));
+    if (data.length < SUPABASE_PAGE_SIZE) break;
+    from += SUPABASE_PAGE_SIZE;
+  }
+
+  return { data: rows, error: null };
+}
+
 /**
  * Fetches all participants and their session progress.
  */
@@ -168,9 +207,9 @@ export async function fetchParticipantsList() {
         { data: stroopTrials },
         { data: tsTrials }
       ] = await Promise.all([
-        supabase
-          .from('participants')
-          .select(`
+        fetchAllRows(
+          'participants',
+          `
             id,
             participant_code,
             name,
@@ -185,21 +224,26 @@ export async function fetchParticipantsList() {
               hanoi_completed,
               corsi_completed,
               stroop_completed,
-              task_switching_completed
+              task_switching_completed,
+              created_at
             )
-          `)
-          .order('created_at', { ascending: false }),
-        supabase.from('hanoi_puzzles').select('id, session_id, puzzle_index, outcome'),
-        supabase.from('corsi_trials').select('id, session_id, level, is_correct'),
-        supabase.from('stroop_trials').select('id, session_id, phase'),
-        supabase.from('task_switching_trials').select('id, session_id, phase')
+          `,
+          { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+        ),
+        fetchAllRows('hanoi_puzzles', 'id, session_id, puzzle_index, outcome', { orderBy: 'id', ascending: true }),
+        fetchAllRows('corsi_trials', 'id, session_id, level, is_correct', { orderBy: 'id', ascending: true }),
+        fetchAllRows('stroop_trials', 'id, session_id, phase', { orderBy: 'id', ascending: true }),
+        fetchAllRows('task_switching_trials', 'id, session_id, phase', { orderBy: 'id', ascending: true })
       ]);
 
       if (!error && data) {
         if (data.length === 0) return [];
         return data.map((p: any) => {
           const sessionsArr = Array.isArray(p.sessions) ? p.sessions : (p.sessions ? [p.sessions] : []);
-          const s = sessionsArr[0] || {};
+          const sortedSessions = [...sessionsArr].sort((a: any, b: any) =>
+            String(b?.created_at || '').localeCompare(String(a?.created_at || ''))
+          );
+          const s = sortedSessions[0] || {};
           // 1. Hanoi Real Activity Metrics
           const sessionHanoi = (hanoiPuzzles || []).filter((h: any) => h.session_id === s.id);
           const hanoiAttempts = sessionHanoi.length;
@@ -236,7 +280,7 @@ export async function fetchParticipantsList() {
             }
           }
 
-          const corsiDone = corsiIsCompleted;
+          const corsiDone = Boolean(corsiIsCompleted || (s.corsi_completed && corsiTrialsCount > 0));
           const corsiMaxSpan = corsiIsCompleted ? (maxCompletedLevel > 0 ? maxCompletedLevel + 1 : 0) : null;
           const corsiProductScore = corsiIsCompleted && corsiMaxSpan !== null ? corsiMaxSpan * correctAtMaxLevel : null;
           const corsiTrialAccuracy = corsiTrialsCount > 0
@@ -253,7 +297,11 @@ export async function fetchParticipantsList() {
           const sessionTS = (tsTrials || []).filter((t: any) => t.session_id === s.id);
           const taskSwitchingExpCount = sessionTS.filter((t: any) => t.phase === 'experimental').length;
           const taskSwitchingPracticeCount = sessionTS.filter((t: any) => t.phase === 'practice').length;
-          const taskSwitchingDone = Boolean(taskSwitchingExpCount >= 128 || (taskSwitchingExpCount >= 64 && s.task_switching_completed));
+          const taskSwitchingDone = Boolean(
+            taskSwitchingExpCount >= 128 ||
+            (taskSwitchingExpCount >= 64 && s.task_switching_completed) ||
+            (s.task_switching_completed && s.session_status === 'completed')
+          );
 
           // 5. Overall 4-Experiment Battery Status
           const hasAnyData = hanoiAttempts > 0 || corsiTrialsCount > 0 || stroopExpCount > 0 || stroopPracticeCount > 0 || taskSwitchingExpCount > 0 || taskSwitchingPracticeCount > 0;
@@ -321,9 +369,9 @@ export async function fetchParticipantsList() {
 export async function fetchHanoiAnalysisData() {
   if (isSupabaseConfigured() && supabase) {
     try {
-      const { data, error } = await supabase
-        .from('hanoi_puzzles')
-        .select(`
+      const { data, error } = await fetchAllRows(
+        'hanoi_puzzles',
+        `
           id,
           puzzle_index,
           disk_count,
@@ -340,8 +388,9 @@ export async function fetchHanoiAnalysisData() {
             participant_id,
             participants ( participant_code, name )
           )
-        `)
-        .order('created_at', { ascending: false });
+        `,
+        { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+      );
 
       if (error) {
         console.error('[Supabase] Error fetching Hanoi data:', error);
@@ -389,9 +438,9 @@ export async function fetchHanoiAnalysisData() {
 export async function fetchHanoiMovesData() {
   if (isSupabaseConfigured() && supabase) {
     try {
-      const { data, error } = await supabase
-        .from('hanoi_moves')
-        .select(`
+      const { data, error } = await fetchAllRows(
+        'hanoi_moves',
+        `
           id,
           hanoi_puzzle_id,
           session_id,
@@ -402,8 +451,9 @@ export async function fetchHanoiMovesData() {
           disk_size,
           is_valid,
           timestamp_ms
-        `)
-        .order('timestamp_ms', { ascending: true });
+        `,
+        { orderBy: 'timestamp_ms', ascending: true, tieBreakerOrder: 'id' }
+      );
 
       if (error) {
         console.error('[Supabase] Error fetching Hanoi moves:', error);
@@ -429,9 +479,9 @@ export async function fetchHanoiMovesData() {
 export async function fetchCorsiAnalysisData() {
   if (isSupabaseConfigured() && supabase) {
     try {
-      const { data: trials, error } = await supabase
-        .from('corsi_trials')
-        .select(`
+      const { data: trials, error } = await fetchAllRows(
+        'corsi_trials',
+        `
           id,
           session_id,
           level,
@@ -449,8 +499,9 @@ export async function fetchCorsiAnalysisData() {
             participant_id,
             participants ( participant_code, name )
           )
-        `)
-        .order('created_at', { ascending: false });
+        `,
+        { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+      );
 
       if (error) {
         console.error('[Supabase] Error fetching Corsi data:', error);
@@ -495,9 +546,9 @@ export async function fetchCorsiAnalysisData() {
 export async function fetchStroopAnalysisData() {
   if (isSupabaseConfigured() && supabase) {
     try {
-      const { data: trials, error } = await supabase
-        .from('stroop_trials')
-        .select(`
+      const { data: trials, error } = await fetchAllRows(
+        'stroop_trials',
+        `
           id,
           session_id,
           trial_number,
@@ -515,8 +566,9 @@ export async function fetchStroopAnalysisData() {
             participant_id,
             participants ( participant_code, name )
           )
-        `)
-        .order('created_at', { ascending: false });
+        `,
+        { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+      );
 
       if (error) {
         console.error('[Supabase] Error fetching Stroop data:', error);
@@ -564,9 +616,9 @@ export async function fetchStroopAnalysisData() {
 export async function fetchTaskSwitchingAnalysisData() {
   if (isSupabaseConfigured() && supabase) {
     try {
-      let queryRes: any = await supabase
-        .from('task_switching_trials')
-        .select(`
+      let queryRes: any = await fetchAllRows(
+        'task_switching_trials',
+        `
           id,
           session_id,
           trial_number,
@@ -591,14 +643,15 @@ export async function fetchTaskSwitchingAnalysisData() {
             participant_id,
             participants ( participant_code, name )
           )
-        `)
-        .order('created_at', { ascending: false });
+        `,
+        { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+      );
 
       if (queryRes.error && queryRes.error.message && (queryRes.error.message.includes('stimulus_position') || queryRes.error.message.includes('consistency') || queryRes.error.message.includes('column'))) {
         // Fallback for unmigrated database
-        queryRes = await supabase
-          .from('task_switching_trials')
-          .select(`
+        queryRes = await fetchAllRows(
+          'task_switching_trials',
+          `
             id,
             session_id,
             trial_number,
@@ -620,8 +673,9 @@ export async function fetchTaskSwitchingAnalysisData() {
               participant_id,
               participants ( participant_code, name )
             )
-          `)
-          .order('created_at', { ascending: false });
+          `,
+          { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }
+        );
       }
 
       const { data: trials, error } = queryRes;
@@ -960,15 +1014,16 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
 
   try {
     // Build participant and session lookup maps for readable identifiers
-    const { data: pList } = await supabase.from('participants').select('id, participant_code');
+    const [{ data: pList }, { data: sList }] = await Promise.all([
+      fetchAllRows('participants', 'id, participant_code', { orderBy: 'id', ascending: true }),
+      fetchAllRows('sessions', 'id, participant_id', { orderBy: 'id', ascending: true }),
+    ]);
     const pMap = new Map((pList || []).map(p => [p.id, p.participant_code]));
-
-    const { data: sList } = await supabase.from('sessions').select('id, participant_id');
     const sMap = new Map((sList || []).map(s => [s.id, pMap.get(s.participant_id) || s.participant_id]));
 
     switch (tableKey) {
       case 'hanoi-summary': {
-        const { data } = await supabase.from('hanoi_puzzles').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('hanoi_puzzles', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(p => ({
           participant_id: sMap.get(p.session_id) || p.session_id,
           session_id: p.session_id,
@@ -985,7 +1040,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'hanoi-moves': {
-        const { data } = await supabase.from('hanoi_moves').select('*').order('timestamp_ms', { ascending: true });
+        const { data } = await fetchAllRows('hanoi_moves', '*', { orderBy: 'timestamp_ms', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(m => ({
           participant_id: sMap.get(m.session_id) || m.session_id,
           puzzle_num: m.puzzle_index + 1,
@@ -999,7 +1054,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'hanoi-reaction': {
-        const { data } = await supabase.from('hanoi_moves').select('*').order('timestamp_ms', { ascending: true });
+        const { data } = await fetchAllRows('hanoi_moves', '*', { orderBy: 'timestamp_ms', ascending: true, tieBreakerOrder: 'id' });
         const movesByPuzzle = new Map<string, any[]>();
         (data || []).forEach(m => {
           const k = `${m.session_id}_${m.puzzle_index}`;
@@ -1032,7 +1087,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         return reactionRows;
       }
       case 'corsi-summary': {
-        const { data } = await supabase.from('corsi_session_summaries_view').select('*');
+        const { data } = await fetchAllRows('corsi_session_summaries_view', '*', { orderBy: 'session_id', ascending: true });
         return (data || []).map(s => ({
           participant_id: pMap.get(s.participant_id) || s.participant_id,
           session_id: s.session_id,
@@ -1046,7 +1101,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'corsi-trials': {
-        const { data } = await supabase.from('corsi_trials').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('corsi_trials', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(t => ({
           participant_id: sMap.get(t.session_id) || t.session_id,
           level: t.level,
@@ -1063,7 +1118,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'corsi-positions': {
-        const { data } = await supabase.from('corsi_trials').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('corsi_trials', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         const positionRows: Record<string, unknown>[] = [];
         (data || []).forEach(t => {
           const presented = Array.isArray(t.presented_sequence) ? t.presented_sequence : [];
@@ -1086,7 +1141,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         return positionRows;
       }
       case 'stroop-summary': {
-        const { data } = await supabase.from('stroop_session_summaries_view').select('*');
+        const { data } = await fetchAllRows('stroop_session_summaries_view', '*', { orderBy: 'session_id', ascending: true });
         return (data || []).map(s => ({
           participant_id: pMap.get(s.participant_id) || s.participant_id,
           session_id: s.session_id,
@@ -1100,7 +1155,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'stroop-trials': {
-        const { data } = await supabase.from('stroop_trials').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('stroop_trials', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(t => ({
           participant_id: sMap.get(t.session_id) || t.session_id,
           trial_num: t.trial_number,
@@ -1116,7 +1171,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'task-switching-summary': {
-        const { data } = await supabase.from('task_switching_session_summaries_view').select('*');
+        const { data } = await fetchAllRows('task_switching_session_summaries_view', '*', { orderBy: 'session_id', ascending: true });
         return (data || []).map(s => ({
           participant_id: pMap.get(s.participant_id) || s.participant_id,
           session_id: s.session_id,
@@ -1135,7 +1190,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'task-switching-trials': {
-        const { data } = await supabase.from('task_switching_trials').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('task_switching_trials', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(t => ({
           participant_id: sMap.get(t.session_id) || t.session_id,
           trial_num: t.trial_number,
@@ -1157,7 +1212,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'participants': {
-        const { data } = await supabase.from('participants').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('participants', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(p => ({
           participant_id: p.participant_code,
           name: p.name,
@@ -1170,7 +1225,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'sessions': {
-        const { data } = await supabase.from('sessions').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('sessions', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(s => ({
           participant_id: pMap.get(s.participant_id) || s.participant_id,
           session_id: s.id,
@@ -1188,7 +1243,7 @@ export async function fetchExportTableData(tableKey: string): Promise<Record<str
         }));
       }
       case 'questionnaire-responses': {
-        const { data } = await supabase.from('questionnaire_responses').select('*').order('created_at', { ascending: true });
+        const { data } = await fetchAllRows('questionnaire_responses', '*', { orderBy: 'created_at', ascending: true, tieBreakerOrder: 'id' });
         return (data || []).map(q => ({
           participant_id: q.participant_code || pMap.get(q.participant_id) || q.participant_id,
           session_id: q.session_id,
@@ -1270,8 +1325,8 @@ export async function fetchQuestionnaireAnalysisData(): Promise<{
   if (isSupabaseConfigured() && supabase) {
     try {
       const [{ data: qData, error: qErr }, { data: pData }] = await Promise.all([
-        supabase.from('questionnaire_responses').select('*').order('created_at', { ascending: false }),
-        supabase.from('participants').select('id, participant_code, name, age, gender, adhd_diagnosis, email')
+        fetchAllRows('questionnaire_responses', '*', { orderBy: 'created_at', ascending: false, tieBreakerOrder: 'id' }),
+        fetchAllRows('participants', 'id, participant_code, name, age, gender, adhd_diagnosis, email', { orderBy: 'id', ascending: true })
       ]);
 
       if (!qErr && qData) {
